@@ -42,11 +42,22 @@ git fetch --depth=1 origin "$TARGET_BRANCH"
 git checkout -B "$TARGET_BRANCH" "origin/$TARGET_BRANCH" --force
 echo "   core: $BEFORE -> $(git rev-parse --short HEAD)"
 
-# 2. Plugins
+# 2. Plugins  (PLGSOURCE=release -> latest GitHub release .tar.xz, otherwise git branch)
 if [ -n "$PLGSREPO" ]; then
-    echo "📥 Fetching plugins ($PLGSREPO @ $PLGBRANCH)..."
-    rm -rf "$WORK_DIR" && mkdir -p "$WORK_DIR"
-    git clone --depth=1 --recursive --branch="$PLGBRANCH" "$PLGREPO" "$WORK_DIR/plugins"
+    rm -rf "$WORK_DIR" && mkdir -p "$WORK_DIR/plugins"
+    if [ "$PLGSOURCE" = "release" ]; then
+        echo "📥 Fetching latest plugins release ($PLGSREPO)..."
+        URL=$(curl -fsSL "https://api.github.com/repos/$PLGSREPO/releases/latest" \
+            | grep -o '"browser_download_url": *"[^"]*\.tar\.xz"' | head -n 1 | cut -d '"' -f 4)
+        [ -n "$URL" ] || { echo "❌ No .tar.xz asset in the latest release of $PLGSREPO"; exit 1; }
+        echo "🔗 $URL"
+        wget -q "$URL" -O "$WORK_DIR/plugins.tar.xz"
+        tar -xJf "$WORK_DIR/plugins.tar.xz" -C "$WORK_DIR/plugins"
+    else
+        echo "📥 Fetching plugins ($PLGSREPO @ $PLGBRANCH)..."
+        rm -rf "$WORK_DIR/plugins"
+        git clone --depth=1 --recursive --branch="$PLGBRANCH" "$PLGREPO" "$WORK_DIR/plugins"
+    fi
     echo "📂 Merging plugins into core..."
     rsync -a "$WORK_DIR/plugins/moodle/" "$MDLHOME/"
     rm -rf "$WORK_DIR"

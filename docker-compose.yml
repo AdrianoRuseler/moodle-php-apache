@@ -27,11 +27,14 @@ services:
       - mariadb
     env_file:
       - ./.env
+    environment:
+      # Plugins come from the latest GitHub release (.tar.xz) - also used by moodle-update
+      - PLGSOURCE=release
     volumes:
       - moodle_data:${MDLHOME}
       - moodledata_private:/var/www/moodledata
-    # Script is baked into the image (/usr/local/bin/moodle-init-git)
-    entrypoint: [ "moodle-init-git" ]
+    # Script is baked into the image (/usr/local/bin/moodle-init-release)
+    entrypoint: [ "moodle-init-release" ]
   moodle:
     image: ruseler/moodle-php-apache:${PHP_VERSION}
     container_name: moodle-app
