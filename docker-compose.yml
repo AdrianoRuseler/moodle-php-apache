@@ -29,8 +29,9 @@ services:
       - ./.env
     volumes:
       - moodle_data:${MDLHOME}
-      - ./scripts:/scripts:ro
-    entrypoint: [ "/bin/sh", "/scripts/init-plugins-git.sh" ]
+      - moodledata_private:/var/www/moodledata
+    # Script is baked into the image (/usr/local/bin/moodle-init-git)
+    entrypoint: [ "moodle-init-git" ]
   moodle:
     image: ruseler/moodle-php-apache:${PHP_VERSION}
     container_name: moodle-app

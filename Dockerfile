@@ -13,8 +13,8 @@ RUN echo "Building for ${TARGETPLATFORM}"
 
 # Install some packages that are useful within the images.
 RUN apt-get update && apt-get install -y \
-    bc default-mysql-client-core locales wget \
-&& rm -rf /var/lib/apt/lists/*
+    bc default-mysql-client-core git locales wget \
+    && rm -rf /var/lib/apt/lists/*
 
 # 1. Set an environment variable for easier updates
 ENV TZ=America/Sao_Paulo
@@ -57,6 +57,14 @@ RUN mkdir /var/www/moodledata && chown www-data /var/www/moodledata && \
 ADD root/usr /usr
 ADD root/etc /etc
 ADD root/system-docker-entrypoint.d/wwwroot.sh /system-docker-entrypoint.d/10-wwwroot.sh
+
+# Moodle helper scripts -> available as commands on the PATH:
+#   moodle-init-git, moodle-init-release, moodle-update
+COPY scripts/init-plugins-git.sh     /usr/local/bin/moodle-init-git
+COPY scripts/init-plugins-release.sh /usr/local/bin/moodle-init-release
+COPY scripts/moodle-update.sh        /usr/local/bin/moodle-update
+# Strip Windows line endings (CRLF breaks "#!/bin/sh") and make executable
+RUN sed -i 's/\r$//' /usr/local/bin/moodle-* && chmod 0755 /usr/local/bin/moodle-*
 
 # Fix the original permissions of /tmp, the PHP default upload tmp dir.
 RUN chmod 777 /tmp && chmod +t /tmp
