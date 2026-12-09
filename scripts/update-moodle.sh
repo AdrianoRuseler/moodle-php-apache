@@ -1,7 +1,10 @@
 #!/bin/sh
-# Host-side wrapper: runs the update script baked into the image.
+# Host-side wrapper - run from the folder that has docker-compose.yml and .env
 set -e
+cd "$(dirname "$0")"
 
-CONTAINER_NAME="${1:-moodle-app}"
+# Update core + plugins + database (runs in a throw-away moodle-cli container)
+docker compose run --rm --entrypoint moodle-update moodle-cli
 
-docker exec -u www-data "$CONTAINER_NAME" moodle-update
+# Restart the web server so PHP OPcache picks up the new code
+docker compose restart moodle
