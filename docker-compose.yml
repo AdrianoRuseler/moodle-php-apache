@@ -105,17 +105,23 @@ services:
   # deploy:
   #   replicas: 2
   phpmyadmin:
-    image: linuxserver/phpmyadmin:latest
+    # Official image: supports several servers (choose one on the login page)
+    image: phpmyadmin:latest
     ports:
       - '8080:80'
     environment:
-      - PMA_HOST=${DB_HOST}
-      - PMA_PORT=3306
-      - PMA_USER=${DB_USER}
-      - PMA_PASSWORD=${DB_PASS}
+      - PMA_HOSTS=${DB_HOST},${LOGDB_HOST}
+      - PMA_VERBOSES=Moodle DB,Moodle Logs DB
+      - PMA_PORTS=3306,3306
+      - UPLOAD_LIMIT=512M
       - TZ=America/Sao_Paulo
+    env_file:
+      - ./.env
+    volumes:
+      - ./config.user.inc.php:/etc/phpmyadmin/config.user.inc.php:ro
     depends_on:
       - mariadb
+      - mariadb-logs
 volumes:
   moodle_db_data:
   moodle_logdb_data:
