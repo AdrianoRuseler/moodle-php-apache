@@ -35,6 +35,8 @@ services:
       - moodledata_private:/var/www/moodledata
     # Script is baked into the image (/usr/local/bin/moodle-init-release)
     entrypoint: [ "moodle-init-release" ]
+    # One-shot job: run once per "docker compose up", never restart
+    restart: "no"
   moodle:
     image: ruseler/moodle-php-apache:${PHP_VERSION}
     container_name: moodle-app
