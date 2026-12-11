@@ -160,6 +160,9 @@ else
     php $MDLHOME/admin/cli/cfg.php --name=pathtopython --set=/usr/bin/python3
 fi
 
+# 8. 🗄️ External log database (only if LOGDB_HOST is set)
+moodle-logdb
+
 # Files created by the CLI (as root) must be writable by Apache (www-data = 33)
 chown -R 33:33 "$DATAROOT"
 

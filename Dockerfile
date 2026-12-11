@@ -59,12 +59,15 @@ ADD root/etc /etc
 ADD root/system-docker-entrypoint.d/wwwroot.sh /system-docker-entrypoint.d/10-wwwroot.sh
 
 # Moodle helper scripts -> available as commands on the PATH:
-#   moodle-init-git, moodle-init-release, moodle-update
+#   moodle-init-git, moodle-init-release, moodle-update, moodle-logdb
 COPY scripts/init-plugins-git.sh     /usr/local/bin/moodle-init-git
 COPY scripts/init-plugins-release.sh /usr/local/bin/moodle-init-release
 COPY scripts/moodle-update.sh        /usr/local/bin/moodle-update
+COPY scripts/moodle-logdb.sh         /usr/local/bin/moodle-logdb
 # Strip Windows line endings (CRLF breaks "#!/bin/sh") and make executable
-RUN sed -i 's/\r$//' /usr/local/bin/moodle-* && chmod 0755 /usr/local/bin/moodle-*
+RUN for f in moodle-init-git moodle-init-release moodle-update moodle-logdb; do \
+        sed -i 's/\r$//' /usr/local/bin/$f && chmod 0755 /usr/local/bin/$f; \
+    done
 
 # Fix the original permissions of /tmp, the PHP default upload tmp dir.
 RUN chmod 777 /tmp && chmod +t /tmp
