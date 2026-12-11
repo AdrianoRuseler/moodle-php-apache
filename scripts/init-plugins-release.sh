@@ -44,9 +44,15 @@ echo "🚀 Starting Deployment to $TARGET"
 # 1. Prepare Workspace
 rm -rf $WORK_DIR && mkdir -p $MDLPLGS
 
-# 2. Download the latest plugins release (.tar.xz asset)
-echo "📥 Fetching latest .tar.xz release of $PLGSREPO from GitHub..."
-DOWNLOAD_URL=$(curl -fsSL "https://api.github.com/repos/$PLGSREPO/releases/latest" \
+# 2. Look up the latest plugins release (.tar.xz asset)
+# The applied release tag is stored here, so a restart does not re-apply the same release
+RELEASE_FILE="$TARGET/.plugins-release"
+APPLIED_TAG=$(cat "$RELEASE_FILE" 2>/dev/null || true)
+
+echo "📥 Checking latest release of $PLGSREPO on GitHub..."
+RELEASE_JSON=$(curl -fsSL "https://api.github.com/repos/$PLGSREPO/releases/latest")
+RELEASE_TAG=$(printf '%s' "$RELEASE_JSON" | grep -o '"tag_name": *"[^"]*"' | head -n 1 | cut -d '"' -f 4)
+DOWNLOAD_URL=$(printf '%s' "$RELEASE_JSON" \
     | grep -o '"browser_download_url": *"[^"]*\.tar\.xz"' \
     | head -n 1 | cut -d '"' -f 4)
 
@@ -54,16 +60,22 @@ if [ -z "$DOWNLOAD_URL" ]; then
     echo "❌ Error: Could not find a .tar.xz asset in the latest release of $PLGSREPO."
     exit 1
 fi
-echo "🔗 Download URL: $DOWNLOAD_URL"
 
-wget -q "$DOWNLOAD_URL" -O "$WORK_DIR/plugins-update.tar.xz"
+APPLY_PLUGINS=1
+if [ -d "$TARGET/.git" ] && [ -n "$RELEASE_TAG" ] && [ "$RELEASE_TAG" = "$APPLIED_TAG" ]; then
+    echo "✅ Plugins release $RELEASE_TAG already applied - skipping download."
+    APPLY_PLUGINS=0
+else
+    echo "🔗 Release ${RELEASE_TAG:-?} (applied: ${APPLIED_TAG:-none}): $DOWNLOAD_URL"
+    wget -q "$DOWNLOAD_URL" -O "$WORK_DIR/plugins-update.tar.xz"
 
-# 3. Decompress the Artifact
-echo "📦 Extracting plugins..."
-tar -xJf "$WORK_DIR/plugins-update.tar.xz" -C "$MDLPLGS"
-if [ ! -d "$MDLPLGS/moodle" ]; then
-    echo "❌ Error: release archive has no top-level 'moodle/' folder."
-    exit 1
+    # 3. Decompress the Artifact
+    echo "📦 Extracting plugins..."
+    tar -xJf "$WORK_DIR/plugins-update.tar.xz" -C "$MDLPLGS"
+    if [ ! -d "$MDLPLGS/moodle" ]; then
+        echo "❌ Error: release archive has no top-level 'moodle/' folder."
+        exit 1
+    fi
 fi
 
 # FIX: Add the target directory to the safe list for Git
@@ -88,13 +100,14 @@ if [ ! -d "$TARGET/.git" ]; then
     # Move everything including hidden files
     mv $MDLCORE/* $TARGET/
     mv $MDLCORE/.[!.]* $TARGET/ 2>/dev/null || true
-else
-    echo "ℹ️ Moodle code already exists - applying latest plugins release..."
+elif [ "$APPLY_PLUGINS" = "1" ]; then
+    echo "ℹ️ Moodle code already exists - applying plugins release $RELEASE_TAG..."
     rsync -a $MDLPLGS/moodle/ $TARGET/
     cd "$TARGET"
     composer install --no-dev --classmap-authoritative --no-interaction
 fi
 rm -rf "$WORK_DIR"
+[ -n "$RELEASE_TAG" ] && [ "$APPLY_PLUGINS" = "1" ] && echo "$RELEASE_TAG" > "$RELEASE_FILE"
 
 # 7. 📝 config.php (only if missing - delete it to regenerate after changing .env)
 if [ ! -f "$TARGET/config.php" ]; then
@@ -159,10 +172,17 @@ echo "✅ Database is up."
 
 # 9. 🏗️ Install or upgrade
 if db_check installed; then
-    echo "🆙 Running Upgrade..."
-    php $MDLHOME/admin/cli/maintenance.php --enable
-    php $MDLHOME/admin/cli/upgrade.php --non-interactive
-    php $MDLHOME/admin/cli/maintenance.php --disable
+    # upgrade.php --is-pending exits 2 when an upgrade is needed, 0 when not
+    pending=0
+    php $MDLHOME/admin/cli/upgrade.php --is-pending >/dev/null 2>&1 || pending=$?
+    if [ "$pending" = "2" ]; then
+        echo "🆙 Running Upgrade..."
+        php $MDLHOME/admin/cli/maintenance.php --enable
+        php $MDLHOME/admin/cli/upgrade.php --non-interactive
+        php $MDLHOME/admin/cli/maintenance.php --disable
+    else
+        echo "✅ No upgrade needed - site stays online."
+    fi
 else
     echo "🏗️ Installing Moodle database..."
     mdlver=$(grep '$release' "$MDLHOME/version.php" | cut -d\' -f 2) # Gets Moodle Version
