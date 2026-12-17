@@ -122,6 +122,24 @@ services:
     depends_on:
       - mariadb
       - mariadb-logs
+
+  maxima:
+    image: mathinstitut/goemaxima:${STACKMAXIMA_VERSION}-latest
+    container_name: moodle-maxima
+    # no "ports:" on purpose: only Moodle (same Docker network) can reach it
+    tmpfs:
+      - /tmp
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETGID
+      - SETUID
+    restart: always
+    environment:
+      - TZ=America/Sao_Paulo
+      # - GOEMAXIMA_NUSER=32        # max concurrent Maxima processes (default 32)
+      # - GOEMAXIMA_QUEUE_LEN=3     # idle processes kept ready (default 3)
 volumes:
   moodle_db_data:
   moodle_logdb_data:
