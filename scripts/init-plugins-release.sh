@@ -40,11 +40,57 @@ db_check() {
     ' -- "$1"
 }
 
+wait_db() {
+    echo "⏳ Waiting for database ($DB_TYPE @ $DB_HOST)..."
+    tries=0
+    until db_check connect; do
+        tries=$((tries + 1))
+        if [ "$tries" -ge 60 ]; then
+            echo "❌ Database not reachable after 120s - check DB_HOST/DB_USER/DB_PASS and the db container logs."
+            exit 1
+        fi
+        sleep 2
+    done
+    echo "✅ Database is up."
+}
+
+MAINT_ON=0
+maintenance_on() {
+    if [ "$MAINT_ON" = "0" ] && [ -f "$TARGET/config.php" ] && db_check installed; then
+        php $MDLHOME/admin/cli/maintenance.php --enable
+        MAINT_ON=1
+    fi
+}
+
 echo "🚀 Starting Deployment to $TARGET"
 # 1. Prepare Workspace
 rm -rf $WORK_DIR && mkdir -p $MDLPLGS
 
-# 2. Look up the latest plugins release (.tar.xz asset)
+# FIX: Add the target directory to the safe list for Git
+echo "🛡️ Configuring Git safe directory..."
+git config --global --add safe.directory "$TARGET"
+
+# 2. 🔎 Core: is there a newer commit on MDLBRANCH? (existing installs only)
+#    CORE_AUTOUPDATE=0 in .env turns this off.
+CORE_CHANGED=0
+if [ -d "$TARGET/.git" ] && [ "${CORE_AUTOUPDATE:-1}" = "1" ]; then
+    cd "$TARGET"
+    CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD)
+    TARGET_BRANCH="${MDLBRANCH:-$CURRENT_BRANCH}"
+    [ "$CURRENT_BRANCH" != "$TARGET_BRANCH" ] && git remote set-branches origin "$TARGET_BRANCH"
+    echo "📥 Checking Moodle core ($TARGET_BRANCH)..."
+    git fetch --depth=1 origin "$TARGET_BRANCH"
+    CORE_BEFORE=$(git rev-parse HEAD)
+    CORE_AFTER=$(git rev-parse FETCH_HEAD)
+    if [ "$CORE_BEFORE" != "$CORE_AFTER" ] || [ "$CURRENT_BRANCH" != "$TARGET_BRANCH" ]; then
+        CORE_CHANGED=1
+        echo "🆕 Core update: $CURRENT_BRANCH@$(git rev-parse --short HEAD) -> $TARGET_BRANCH@$(git rev-parse --short FETCH_HEAD)"
+    else
+        echo "✅ Core is up to date ($TARGET_BRANCH@$(git rev-parse --short HEAD))."
+    fi
+fi
+
+# 3. Look up the latest plugins release (.tar.xz asset)
 # The applied release tag is stored here, so a restart does not re-apply the same release
 RELEASE_FILE="$TARGET/.plugins-release"
 APPLIED_TAG=$(cat "$RELEASE_FILE" 2>/dev/null || true)
@@ -61,15 +107,16 @@ if [ -z "$DOWNLOAD_URL" ]; then
     exit 1
 fi
 
+# Plugins are (re)applied when the release is new OR the core changed
+# (a core update resets core files that plugins may overwrite).
 APPLY_PLUGINS=1
-if [ -d "$TARGET/.git" ] && [ -n "$RELEASE_TAG" ] && [ "$RELEASE_TAG" = "$APPLIED_TAG" ]; then
+if [ -d "$TARGET/.git" ] && [ "$CORE_CHANGED" = "0" ] && [ -n "$RELEASE_TAG" ] && [ "$RELEASE_TAG" = "$APPLIED_TAG" ]; then
     echo "✅ Plugins release $RELEASE_TAG already applied - skipping download."
     APPLY_PLUGINS=0
 else
     echo "🔗 Release ${RELEASE_TAG:-?} (applied: ${APPLIED_TAG:-none}): $DOWNLOAD_URL"
     wget -q "$DOWNLOAD_URL" -O "$WORK_DIR/plugins-update.tar.xz"
 
-    # 3. Decompress the Artifact
     echo "📦 Extracting plugins..."
     tar -xJf "$WORK_DIR/plugins-update.tar.xz" -C "$MDLPLGS"
     if [ ! -d "$MDLPLGS/moodle" ]; then
@@ -78,12 +125,8 @@ else
     fi
 fi
 
-# FIX: Add the target directory to the safe list for Git
-echo "🛡️ Configuring Git safe directory..."
-git config --global --add safe.directory "$TARGET"
-
 if [ ! -d "$TARGET/.git" ]; then
-    # 4. 🚀 Clone Core
+    # 4. 🚀 Fresh install: clone Core
     echo "📥 Fetching Moodle Core ($MDLBRANCH)..."
     git clone --depth=1 --branch=$MDLBRANCH $MDLREPO $MDLCORE
 
@@ -100,10 +143,20 @@ if [ ! -d "$TARGET/.git" ]; then
     # Move everything including hidden files
     mv $MDLCORE/* $TARGET/
     mv $MDLCORE/.[!.]* $TARGET/ 2>/dev/null || true
-elif [ "$APPLY_PLUGINS" = "1" ]; then
-    echo "ℹ️ Moodle code already exists - applying plugins release $RELEASE_TAG..."
-    rsync -a $MDLPLGS/moodle/ $TARGET/
+elif [ "$CORE_CHANGED" = "1" ] || [ "$APPLY_PLUGINS" = "1" ]; then
+    # Existing site: code is about to change -> maintenance mode first
+    [ -f "$TARGET/config.php" ] && wait_db
+    maintenance_on
     cd "$TARGET"
+    if [ "$CORE_CHANGED" = "1" ]; then
+        echo "🔀 Updating core to $TARGET_BRANCH..."
+        # forget the applied tag first: if this run fails, the next one re-applies plugins
+        rm -f "$RELEASE_FILE"
+        # untracked files (plugins, config.php, vendor/) are kept
+        git checkout -B "$TARGET_BRANCH" FETCH_HEAD --force
+    fi
+    echo "📂 Applying plugins release $RELEASE_TAG..."
+    rsync -a $MDLPLGS/moodle/ $TARGET/
     composer install --no-dev --classmap-authoritative --no-interaction
 fi
 rm -rf "$WORK_DIR"
@@ -158,17 +211,7 @@ mkdir -p "$DATAROOT"
 chown -R 33:33 "$TARGET" "$DATAROOT"
 
 # 8. ⏳ Wait for the database to accept connections
-echo "⏳ Waiting for database ($DB_TYPE @ $DB_HOST)..."
-tries=0
-until db_check connect; do
-    tries=$((tries + 1))
-    if [ "$tries" -ge 60 ]; then
-        echo "❌ Database not reachable after 120s - check DB_HOST/DB_USER/DB_PASS and the db container logs."
-        exit 1
-    fi
-    sleep 2
-done
-echo "✅ Database is up."
+wait_db
 
 # 9. 🏗️ Install or upgrade
 if db_check installed; then
@@ -177,11 +220,16 @@ if db_check installed; then
     php $MDLHOME/admin/cli/upgrade.php --is-pending >/dev/null 2>&1 || pending=$?
     if [ "$pending" = "2" ]; then
         echo "🆙 Running Upgrade..."
-        php $MDLHOME/admin/cli/maintenance.php --enable
+        maintenance_on
         php $MDLHOME/admin/cli/upgrade.php --non-interactive
-        php $MDLHOME/admin/cli/maintenance.php --disable
     else
-        echo "✅ No upgrade needed - site stays online."
+        echo "✅ No upgrade needed."
+    fi
+    if [ "$MAINT_ON" = "1" ]; then
+        # code changed (core and/or plugins) -> drop cached JS/templates/strings
+        php $MDLHOME/admin/cli/purge_caches.php
+        php $MDLHOME/admin/cli/maintenance.php --disable
+        MAINT_ON=0
     fi
 else
     echo "🏗️ Installing Moodle database..."
